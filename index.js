@@ -20,19 +20,7 @@ export function setup(ctx) {
   function loadCfg() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-      if (!raw) {
-        const v1 = JSON.parse(localStorage.getItem("spindle_chat_line_height_v1") || "null");
-        if (v1) {
-          return {
-            ...DEFAULT_CFG,
-            lineHeight: Number(v1.lineHeight) || DEFAULT_CFG.lineHeight,
-            paragraphGap: v1.paragraphGap !== undefined ? Number(v1.paragraphGap) : DEFAULT_CFG.paragraphGap,
-            sidePadding: v1.sidePadding !== undefined ? Number(v1.sidePadding) : DEFAULT_CFG.sidePadding,
-            verticalPadding: v1.verticalPadding !== undefined ? Number(v1.verticalPadding) : DEFAULT_CFG.verticalPadding
-          };
-        }
-        return { ...DEFAULT_CFG };
-      }
+      if (!raw) return { ...DEFAULT_CFG };
       return {
         lineHeight: Number(raw.lineHeight) || DEFAULT_CFG.lineHeight,
         paragraphGap: raw.paragraphGap !== undefined ? Number(raw.paragraphGap) : DEFAULT_CFG.paragraphGap,
@@ -65,17 +53,12 @@ export function setup(ctx) {
     const narrationRule = cfg.narrationColorEnabled
       ? `
       [data-message-id] em,
-      [data-message-id] em *,
       [data-message-id] i,
-      [data-message-id] i *,
       [class*="message" i] em,
-      [class*="message" i] em *,
       [class*="message" i] i,
-      [class*="message" i] i *,
       .prose em,
       .prose i,
-      .slh-narration,
-      .slh-narration * {
+      .slh-narration {
         color: ${cfg.narrationColor} !important;
         -webkit-text-fill-color: ${cfg.narrationColor} !important;
       }
@@ -84,8 +67,7 @@ export function setup(ctx) {
 
     const dialogueRule = cfg.dialogueColorEnabled
       ? `
-      .slh-dialogue,
-      .slh-dialogue * {
+      .slh-dialogue {
         color: ${cfg.dialogueColor} !important;
         -webkit-text-fill-color: ${cfg.dialogueColor} !important;
       }
@@ -122,7 +104,7 @@ export function setup(ctx) {
     `;
   }
 
-  // 채팅 본문 내 지문(em/i, 기울임꼴 스타일, *...*) 및 대사("..." / “...”) 스타일링
+  // 큰따옴표("..." / “...”)는 대사(.slh-dialogue), 따옴표 바깥 텍스트는 모두 지문(.slh-narration)으로 분리
   function styleChatTextInRoot(rootNode) {
     if (!rootNode || !rootNode.querySelectorAll) return;
 
@@ -131,22 +113,33 @@ export function setup(ctx) {
     containers.forEach((pEl) => {
       if (pEl.closest("textarea, input, [contenteditable='true'], pre, code")) return;
 
-      // 1. 이미 em / i 또는 italic 스타일이 적용된 지문 요소에 클래스 및 인라인 색상 보강
-      pEl.querySelectorAll("em, i, span").forEach((el) => {
+      // 기존 em / i 요소도 지문으로 동기화
+      pEl.querySelectorAll("em, i").forEach((el) => {
         if (el.closest(".slh-dialogue, code, pre, a, button")) return;
-        const isItalicTag = el.tagName === "EM" || el.tagName === "I";
-        const isItalicStyle = !isItalicTag && window.getComputedStyle(el).fontStyle === "italic";
-        if (isItalicTag || isItalicStyle) {
-          el.classList.add("slh-narration");
-          if (currentCfg.narrationColorEnabled) {
-            el.style.setProperty("color", currentCfg.narrationColor, "important");
-          } else {
-            el.style.removeProperty("color");
-          }
+        el.classList.add("slh-narration");
+        if (currentCfg.narrationColorEnabled) {
+          el.style.setProperty("color", currentCfg.narrationColor, "important");
+        } else {
+          el.style.removeProperty("color");
         }
       });
 
-      // 2. 텍스트 노드에서 *...*(원문 별표 지문) 및 "..."(대사) 분리 감싸기
+      // 이미 감싼 span들의 인라인 스타일 실시간 갱신
+      pEl.querySelectorAll(".slh-narration").forEach((el) => {
+        if (currentCfg.narrationColorEnabled) {
+          el.style.setProperty("color", currentCfg.narrationColor, "important");
+        } else {
+          el.style.removeProperty("color");
+        }
+      });
+      pEl.querySelectorAll(".slh-dialogue").forEach((el) => {
+        if (currentCfg.dialogueColorEnabled) {
+          el.style.setProperty("color", currentCfg.dialogueColor, "important");
+        } else {
+          el.style.removeProperty("color");
+        }
+      });
+
       if (!currentCfg.narrationColorEnabled && !currentCfg.dialogueColorEnabled) return;
 
       const walker = document.createTreeWalker(pEl, NodeFilter.SHOW_TEXT, null);
@@ -154,46 +147,54 @@ export function setup(ctx) {
       let node;
       while ((node = walker.nextNode())) {
         if (!node.parentElement) continue;
-        if (node.parentElement.closest(".slh-dialogue, .slh-narration, em, i, code, pre, a, button")) continue;
-        if (/["“”*]/.test(node.nodeValue || "")) {
+        if (node.parentElement.closest(".slh-dialogue, .slh-narration, code, pre, a, button")) continue;
+        if ((node.nodeValue || "").trim().length > 0) {
           textNodes.push(node);
         }
       }
 
       textNodes.forEach((tNode) => {
         const text = tNode.nodeValue || "";
-        const regex = /("[^"\n]+?"|“[^”\n]+?”|\*[^*\n]+?\*)/g;
-        if (!regex.test(text)) return;
-        regex.lastIndex = 0;
-
+        const regex = /("[^"\n]+?"|“[^”\n]+?”)/g;
         const frag = document.createDocumentFragment();
         let lastIdx = 0;
         let match;
+
         while ((match = regex.exec(text)) !== null) {
+          // 따옴표 앞쪽 일반 텍스트 -> 지문(.slh-narration)
           if (match.index > lastIdx) {
-            frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
-          }
-          const token = match[0];
-          const isAsteriskNarration = token.startsWith("*") && token.endsWith("*");
-          const span = document.createElement("span");
-          if (isAsteriskNarration) {
-            span.className = "slh-narration";
+            const narrSpan = document.createElement("span");
+            narrSpan.className = "slh-narration";
             if (currentCfg.narrationColorEnabled) {
-              span.style.setProperty("color", currentCfg.narrationColor, "important");
+              narrSpan.style.setProperty("color", currentCfg.narrationColor, "important");
             }
-          } else {
-            span.className = "slh-dialogue";
-            if (currentCfg.dialogueColorEnabled) {
-              span.style.setProperty("color", currentCfg.dialogueColor, "important");
-            }
+            narrSpan.textContent = text.slice(lastIdx, match.index);
+            frag.appendChild(narrSpan);
           }
-          span.textContent = token;
-          frag.appendChild(span);
-          lastIdx = match.index + token.length;
+
+          // 따옴표 구간 -> 대사(.slh-dialogue)
+          const dialSpan = document.createElement("span");
+          dialSpan.className = "slh-dialogue";
+          if (currentCfg.dialogueColorEnabled) {
+            dialSpan.style.setProperty("color", currentCfg.dialogueColor, "important");
+          }
+          dialSpan.textContent = match[0];
+          frag.appendChild(dialSpan);
+
+          lastIdx = match.index + match[0].length;
         }
+
+        // 남은 일반 텍스트 -> 지문(.slh-narration)
         if (lastIdx < text.length) {
-          frag.appendChild(document.createTextNode(text.slice(lastIdx)));
+          const tailSpan = document.createElement("span");
+          tailSpan.className = "slh-narration";
+          if (currentCfg.narrationColorEnabled) {
+            tailSpan.style.setProperty("color", currentCfg.narrationColor, "important");
+          }
+          tailSpan.textContent = text.slice(lastIdx);
+          frag.appendChild(tailSpan);
         }
+
         tNode.parentNode?.replaceChild(frag, tNode);
       });
     });
@@ -278,11 +279,11 @@ export function setup(ctx) {
 
         <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1); margin: 2px 0;" />
 
-        <!-- 지문(*...*) 글자색 -->
+        <!-- 지문(따옴표 밖 서술) 글자색 -->
         <div style="display: flex; flex-direction: column; gap: 8px;">
           <div style="${rowStyle}">
             <div>
-              <div style="font-size: 13px; font-weight: 600;">지문 글자색 (*이탤릭*)</div>
+              <div style="font-size: 13px; font-weight: 600;">지문 글자색 (따옴표 밖 서술)</div>
               <div style="font-size: 11px; color: #9ca3af;">묘사·행동 지문 텍스트 색상</div>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">

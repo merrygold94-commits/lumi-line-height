@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "name": "Chat Line Height",
+  "identifier": "chat_line_height",
+  "author": "User",
+  "description": "Adjust chat message line height and paragraph spacing without custom themes",
+  "permissions": [],
+  "entry_frontend": "index.js"
+}

@@ -5,22 +5,44 @@ export function setup(ctx) {
     } catch (_) {}
   }
 
-  const STORAGE_KEY = "spindle_chat_line_height_v1";
+  const STORAGE_KEY = "spindle_chat_line_height_v2";
   const DEFAULT_CFG = {
     lineHeight: 1.85,
     paragraphGap: 0.85,
     sidePadding: 16,
-    verticalPadding: 14
+    verticalPadding: 14,
+    narrationColorEnabled: true,
+    narrationColor: "#a1a1aa",
+    dialogueColorEnabled: false,
+    dialogueColor: "#f3f4f6"
   };
 
   function loadCfg() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      if (!raw) {
+        // 기존 v1 설정 마이그레이션
+        const v1 = JSON.parse(localStorage.getItem("spindle_chat_line_height_v1") || "null");
+        if (v1) {
+          return {
+            ...DEFAULT_CFG,
+            lineHeight: Number(v1.lineHeight) || DEFAULT_CFG.lineHeight,
+            paragraphGap: v1.paragraphGap !== undefined ? Number(v1.paragraphGap) : DEFAULT_CFG.paragraphGap,
+            sidePadding: v1.sidePadding !== undefined ? Number(v1.sidePadding) : DEFAULT_CFG.sidePadding,
+            verticalPadding: v1.verticalPadding !== undefined ? Number(v1.verticalPadding) : DEFAULT_CFG.verticalPadding
+          };
+        }
+        return { ...DEFAULT_CFG };
+      }
       return {
-        lineHeight: Number(raw?.lineHeight) || DEFAULT_CFG.lineHeight,
-        paragraphGap: raw?.paragraphGap !== undefined ? Number(raw.paragraphGap) : DEFAULT_CFG.paragraphGap,
-        sidePadding: raw?.sidePadding !== undefined ? Number(raw.sidePadding) : DEFAULT_CFG.sidePadding,
-        verticalPadding: raw?.verticalPadding !== undefined ? Number(raw.verticalPadding) : DEFAULT_CFG.verticalPadding
+        lineHeight: Number(raw.lineHeight) || DEFAULT_CFG.lineHeight,
+        paragraphGap: raw.paragraphGap !== undefined ? Number(raw.paragraphGap) : DEFAULT_CFG.paragraphGap,
+        sidePadding: raw.sidePadding !== undefined ? Number(raw.sidePadding) : DEFAULT_CFG.sidePadding,
+        verticalPadding: raw.verticalPadding !== undefined ? Number(raw.verticalPadding) : DEFAULT_CFG.verticalPadding,
+        narrationColorEnabled: raw.narrationColorEnabled !== undefined ? Boolean(raw.narrationColorEnabled) : DEFAULT_CFG.narrationColorEnabled,
+        narrationColor: raw.narrationColor || DEFAULT_CFG.narrationColor,
+        dialogueColorEnabled: raw.dialogueColorEnabled !== undefined ? Boolean(raw.dialogueColorEnabled) : DEFAULT_CFG.dialogueColorEnabled,
+        dialogueColor: raw.dialogueColor || DEFAULT_CFG.dialogueColor
       };
     } catch (_) {
       return { ...DEFAULT_CFG };
@@ -40,6 +62,27 @@ export function setup(ctx) {
       styleEl.id = "spindle-line-height-style";
       document.head.appendChild(styleEl);
     }
+
+    const narrationRule = cfg.narrationColorEnabled
+      ? `
+      [data-message-id] em,
+      [data-message-id] i,
+      [class*="message" i] em,
+      [class*="message" i] i,
+      .prose em,
+      .prose i {
+        color: ${cfg.narrationColor} !important;
+      }
+    `
+      : "";
+
+    const dialogueRule = cfg.dialogueColorEnabled
+      ? `
+      .slh-dialogue {
+        color: ${cfg.dialogueColor} !important;
+      }
+    `
+      : "";
 
     styleEl.textContent = `
       /* 줄간격 및 문단(엔터) 간격 */
@@ -65,11 +108,62 @@ export function setup(ctx) {
         padding-top: ${cfg.verticalPadding}px !important;
         padding-bottom: ${cfg.verticalPadding}px !important;
       }
+
+      ${narrationRule}
+      ${dialogueRule}
     `;
+  }
+
+  // 채팅 본문 내 큰따옴표("..." / “...”) 대사 구간 스타일링
+  function highlightDialoguesInRoot(rootNode) {
+    if (!currentCfg.dialogueColorEnabled) return;
+    const containers = rootNode.querySelectorAll
+      ? rootNode.querySelectorAll('[data-message-id] p, [class*="message" i] p, .prose p')
+      : [];
+
+    containers.forEach((pEl) => {
+      if (pEl.closest("textarea, input, [contenteditable='true'], pre, code")) return;
+      const walker = document.createTreeWalker(pEl, NodeFilter.SHOW_TEXT, null);
+      const textNodes = [];
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!node.parentElement) continue;
+        if (node.parentElement.closest(".slh-dialogue, em, i, code, pre, a, button")) continue;
+        if (/["“”]/.test(node.nodeValue || "")) {
+          textNodes.push(node);
+        }
+      }
+
+      textNodes.forEach((tNode) => {
+        const text = tNode.nodeValue || "";
+        const regex = /("[^"\n]+?"|“[^”\n]+?”)/g;
+        if (!regex.test(text)) return;
+        regex.lastIndex = 0;
+
+        const frag = document.createDocumentFragment();
+        let lastIdx = 0;
+        let match;
+        while ((match = regex.exec(text)) !== null) {
+          if (match.index > lastIdx) {
+            frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+          }
+          const span = document.createElement("span");
+          span.className = "slh-dialogue";
+          span.textContent = match[0];
+          frag.appendChild(span);
+          lastIdx = match.index + match[0].length;
+        }
+        if (lastIdx < text.length) {
+          frag.appendChild(document.createTextNode(text.slice(lastIdx)));
+        }
+        tNode.parentNode?.replaceChild(frag, tNode);
+      });
+    });
   }
 
   let currentCfg = loadCfg();
   applyLineHeightStyle(currentCfg);
+  setTimeout(() => highlightDialoguesInRoot(document.body), 200);
 
   function createControlElement() {
     const container = document.createElement("div");
@@ -80,6 +174,7 @@ export function setup(ctx) {
     const btnGroupStyle = "display: flex; align-items: center; gap: 8px; flex-shrink: 0;";
     const btnStyle = "width: 32px; height: 32px; border-radius: 8px; border: 1px solid #4b5563; background: #1f2937; color: #fff; font-size: 16px; cursor: pointer;";
     const valStyle = "min-width: 46px; text-align: center; font-weight: 700; color: #c4b5fd; font-size: 13px;";
+    const presetChipStyle = "width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25); cursor: pointer; padding: 0;";
 
     container.innerHTML = `
       <div style="
@@ -93,7 +188,7 @@ export function setup(ctx) {
         flex-direction: column;
         gap: 16px;
       ">
-        <div style="font-size: 14px; font-weight: 700;">채팅 줄간격 · 여백 설정</div>
+        <div style="font-size: 14px; font-weight: 700;">채팅 줄간격 · 여백 · 글자색 설정</div>
 
         <div style="${rowStyle}">
           <div>
@@ -143,6 +238,52 @@ export function setup(ctx) {
           </div>
         </div>
 
+        <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1); margin: 2px 0;" />
+
+        <!-- 지문(*...*) 글자색 -->
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <div style="${rowStyle}">
+            <div>
+              <div style="font-size: 13px; font-weight: 600;">지문 글자색 (*이탤릭*)</div>
+              <div style="font-size: 11px; color: #9ca3af;">묘사·행동 지문 텍스트 색상</div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <input type="checkbox" id="slh-narr-enable" ${currentCfg.narrationColorEnabled ? "checked" : ""} style="width: 16px; height: 16px; accent-color: #8b5cf6; cursor: pointer;" />
+              <input type="color" id="slh-narr-color" value="${currentCfg.narrationColor}" style="width: 34px; height: 28px; border: none; background: transparent; cursor: pointer;" />
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 11px; color: #9ca3af;">추천색:</span>
+            <button type="button" class="slh-narr-preset" data-color="#a1a1aa" title="차분한 그레이" style="${presetChipStyle} background: #a1a1aa;"></button>
+            <button type="button" class="slh-narr-preset" data-color="#94a3b8" title="슬레이트 블루" style="${presetChipStyle} background: #94a3b8;"></button>
+            <button type="button" class="slh-narr-preset" data-color="#c4b5fd" title="소프트 라벤더" style="${presetChipStyle} background: #c4b5fd;"></button>
+            <button type="button" class="slh-narr-preset" data-color="#d6d3d1" title="웜 아이보리" style="${presetChipStyle} background: #d6d3d1;"></button>
+            <span id="slh-narr-hex" style="font-size: 11px; color: #d1d5db; margin-left: auto;">${currentCfg.narrationColor}</span>
+          </div>
+        </div>
+
+        <!-- 대사("...") 글자색 -->
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <div style="${rowStyle}">
+            <div>
+              <div style="font-size: 13px; font-weight: 600;">대사 글자색 ("큰따옴표")</div>
+              <div style="font-size: 11px; color: #9ca3af;">따옴표 안의 대사 텍스트 강조색</div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <input type="checkbox" id="slh-dial-enable" ${currentCfg.dialogueColorEnabled ? "checked" : ""} style="width: 16px; height: 16px; accent-color: #8b5cf6; cursor: pointer;" />
+              <input type="color" id="slh-dial-color" value="${currentCfg.dialogueColor}" style="width: 34px; height: 28px; border: none; background: transparent; cursor: pointer;" />
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 11px; color: #9ca3af;">추천색:</span>
+            <button type="button" class="slh-dial-preset" data-color="#ffffff" title="퓨어 화이트" style="${presetChipStyle} background: #ffffff;"></button>
+            <button type="button" class="slh-dial-preset" data-color="#fde68a" title="웜 샴페인" style="${presetChipStyle} background: #fde68a;"></button>
+            <button type="button" class="slh-dial-preset" data-color="#bae6fd" title="스카이 민트" style="${presetChipStyle} background: #bae6fd;"></button>
+            <button type="button" class="slh-dial-preset" data-color="#fbcfe8" title="소프트 로즈" style="${presetChipStyle} background: #fbcfe8;"></button>
+            <span id="slh-dial-hex" style="font-size: 11px; color: #d1d5db; margin-left: auto;">${currentCfg.dialogueColor}</span>
+          </div>
+        </div>
+
         <button type="button" id="slh-reset" style="
           padding: 9px 0; border-radius: 9px; border: 1px solid #4b5563;
           background: transparent; color: #d1d5db; font-size: 12px; cursor: pointer;
@@ -154,14 +295,30 @@ export function setup(ctx) {
     const pgValEl = container.querySelector("#slh-pg-val");
     const sideValEl = container.querySelector("#slh-side-val");
     const vertValEl = container.querySelector("#slh-vert-val");
+    const narrEnableEl = container.querySelector("#slh-narr-enable");
+    const narrColorEl = container.querySelector("#slh-narr-color");
+    const narrHexEl = container.querySelector("#slh-narr-hex");
+    const dialEnableEl = container.querySelector("#slh-dial-enable");
+    const dialColorEl = container.querySelector("#slh-dial-color");
+    const dialHexEl = container.querySelector("#slh-dial-hex");
 
     const update = () => {
       lhValEl.textContent = currentCfg.lineHeight.toFixed(2);
       pgValEl.textContent = currentCfg.paragraphGap.toFixed(2);
       sideValEl.textContent = `${currentCfg.sidePadding}px`;
       vertValEl.textContent = `${currentCfg.verticalPadding}px`;
+      narrEnableEl.checked = currentCfg.narrationColorEnabled;
+      narrColorEl.value = currentCfg.narrationColor;
+      narrHexEl.textContent = currentCfg.narrationColor;
+      dialEnableEl.checked = currentCfg.dialogueColorEnabled;
+      dialColorEl.value = currentCfg.dialogueColor;
+      dialHexEl.textContent = currentCfg.dialogueColor;
+
       saveCfg(currentCfg);
       applyLineHeightStyle(currentCfg);
+      if (currentCfg.dialogueColorEnabled) {
+        highlightDialoguesInRoot(document.body);
+      }
     };
 
     container.querySelector("#slh-lh-minus").addEventListener("click", () => {
@@ -196,6 +353,41 @@ export function setup(ctx) {
       currentCfg.verticalPadding = Math.min(48, currentCfg.verticalPadding + 2);
       update();
     });
+
+    narrEnableEl.addEventListener("change", () => {
+      currentCfg.narrationColorEnabled = narrEnableEl.checked;
+      update();
+    });
+    narrColorEl.addEventListener("input", () => {
+      currentCfg.narrationColor = narrColorEl.value;
+      currentCfg.narrationColorEnabled = true;
+      update();
+    });
+    container.querySelectorAll(".slh-narr-preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentCfg.narrationColor = btn.dataset.color;
+        currentCfg.narrationColorEnabled = true;
+        update();
+      });
+    });
+
+    dialEnableEl.addEventListener("change", () => {
+      currentCfg.dialogueColorEnabled = dialEnableEl.checked;
+      update();
+    });
+    dialColorEl.addEventListener("input", () => {
+      currentCfg.dialogueColor = dialColorEl.value;
+      currentCfg.dialogueColorEnabled = true;
+      update();
+    });
+    container.querySelectorAll(".slh-dial-preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentCfg.dialogueColor = btn.dataset.color;
+        currentCfg.dialogueColorEnabled = true;
+        update();
+      });
+    });
+
     container.querySelector("#slh-reset").addEventListener("click", () => {
       currentCfg = { ...DEFAULT_CFG };
       update();
@@ -274,14 +466,20 @@ export function setup(ctx) {
     });
   }
 
+  let dialogueTimer = null;
   const observer = new MutationObserver(() => {
     injectIfLineHeightTabActive();
+    if (currentCfg.dialogueColorEnabled) {
+      clearTimeout(dialogueTimer);
+      dialogueTimer = setTimeout(() => highlightDialoguesInRoot(document.body), 120);
+    }
   });
   observer.observe(document.body, { childList: true, subtree: true, attributes: true });
   setTimeout(injectIfLineHeightTabActive, 150);
 
   const cleanup = () => {
     observer.disconnect();
+    clearTimeout(dialogueTimer);
     document.getElementById("spindle-line-height-style")?.remove();
     document.getElementById("spindle-line-height-ui")?.remove();
     if (typeof regCleanup === "function") regCleanup();

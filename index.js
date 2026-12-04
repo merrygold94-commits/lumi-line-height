@@ -8,7 +8,9 @@ export function setup(ctx) {
   const STORAGE_KEY = "spindle_chat_line_height_v1";
   const DEFAULT_CFG = {
     lineHeight: 1.85,
-    paragraphGap: 0.85
+    paragraphGap: 0.85,
+    sidePadding: 16,
+    verticalPadding: 14
   };
 
   function loadCfg() {
@@ -16,7 +18,9 @@ export function setup(ctx) {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
       return {
         lineHeight: Number(raw?.lineHeight) || DEFAULT_CFG.lineHeight,
-        paragraphGap: raw?.paragraphGap !== undefined ? Number(raw.paragraphGap) : DEFAULT_CFG.paragraphGap
+        paragraphGap: raw?.paragraphGap !== undefined ? Number(raw.paragraphGap) : DEFAULT_CFG.paragraphGap,
+        sidePadding: raw?.sidePadding !== undefined ? Number(raw.sidePadding) : DEFAULT_CFG.sidePadding,
+        verticalPadding: raw?.verticalPadding !== undefined ? Number(raw.verticalPadding) : DEFAULT_CFG.verticalPadding
       };
     } catch (_) {
       return { ...DEFAULT_CFG };
@@ -38,6 +42,7 @@ export function setup(ctx) {
     }
 
     styleEl.textContent = `
+      /* 줄간격 및 문단(엔터) 간격 */
       [data-message-id] p,
       [class*="message" i] p,
       .prose p {
@@ -49,6 +54,17 @@ export function setup(ctx) {
       .prose p:last-child {
         margin-bottom: 0 !important;
       }
+
+      /* 채팅 메시지 블록 상하좌우 여백 */
+      [data-message-id],
+      article[class*="message" i],
+      div[class*="message-item" i],
+      div[class*="chat-message" i] {
+        padding-left: ${cfg.sidePadding}px !important;
+        padding-right: ${cfg.sidePadding}px !important;
+        padding-top: ${cfg.verticalPadding}px !important;
+        padding-bottom: ${cfg.verticalPadding}px !important;
+      }
     `;
   }
 
@@ -59,6 +75,11 @@ export function setup(ctx) {
     const container = document.createElement("div");
     container.id = "spindle-line-height-ui";
     container.style.padding = "14px";
+
+    const rowStyle = "display: flex; justify-content: space-between; align-items: center; gap: 10px;";
+    const btnGroupStyle = "display: flex; align-items: center; gap: 8px; flex-shrink: 0;";
+    const btnStyle = "width: 32px; height: 32px; border-radius: 8px; border: 1px solid #4b5563; background: #1f2937; color: #fff; font-size: 16px; cursor: pointer;";
+    const valStyle = "min-width: 46px; text-align: center; font-weight: 700; color: #c4b5fd; font-size: 13px;";
 
     container.innerHTML = `
       <div style="
@@ -72,45 +93,73 @@ export function setup(ctx) {
         flex-direction: column;
         gap: 16px;
       ">
-        <div style="font-size: 14px; font-weight: 700;">채팅 줄간격 · 문단 간격 설정</div>
+        <div style="font-size: 14px; font-weight: 700;">채팅 줄간격 · 여백 설정</div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+        <div style="${rowStyle}">
           <div>
             <div style="font-size: 13px; font-weight: 600;">줄간격 (Line Height)</div>
-            <div style="font-size: 11px; color: #9ca3af;">순정 기본값 약 1.55 / 추천 1.8~2.0</div>
+            <div style="font-size: 11px; color: #9ca3af;">순정 기본 약 1.55 / 추천 1.8~2.0</div>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
-            <button type="button" id="slh-lh-minus" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid #4b5563; background: #1f2937; color: #fff; font-size: 16px; cursor: pointer;">-</button>
-            <span id="slh-lh-val" style="min-width: 42px; text-align: center; font-weight: 700; color: #c4b5fd;">${currentCfg.lineHeight.toFixed(2)}</span>
-            <button type="button" id="slh-lh-plus" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid #4b5563; background: #1f2937; color: #fff; font-size: 16px; cursor: pointer;">+</button>
+          <div style="${btnGroupStyle}">
+            <button type="button" id="slh-lh-minus" style="${btnStyle}">-</button>
+            <span id="slh-lh-val" style="${valStyle}">${currentCfg.lineHeight.toFixed(2)}</span>
+            <button type="button" id="slh-lh-plus" style="${btnStyle}">+</button>
           </div>
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+        <div style="${rowStyle}">
           <div>
             <div style="font-size: 13px; font-weight: 600;">문단 간격 (엔터 여백)</div>
             <div style="font-size: 11px; color: #9ca3af;">문단과 문단 사이 간격 (em)</div>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
-            <button type="button" id="slh-pg-minus" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid #4b5563; background: #1f2937; color: #fff; font-size: 16px; cursor: pointer;">-</button>
-            <span id="slh-pg-val" style="min-width: 42px; text-align: center; font-weight: 700; color: #c4b5fd;">${currentCfg.paragraphGap.toFixed(2)}</span>
-            <button type="button" id="slh-pg-plus" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid #4b5563; background: #1f2937; color: #fff; font-size: 16px; cursor: pointer;">+</button>
+          <div style="${btnGroupStyle}">
+            <button type="button" id="slh-pg-minus" style="${btnStyle}">-</button>
+            <span id="slh-pg-val" style="${valStyle}">${currentCfg.paragraphGap.toFixed(2)}</span>
+            <button type="button" id="slh-pg-plus" style="${btnStyle}">+</button>
+          </div>
+        </div>
+
+        <div style="${rowStyle}">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">좌우 여백 (가로 안쪽 여백)</div>
+            <div style="font-size: 11px; color: #9ca3af;">양옆 여백 크기 (px)</div>
+          </div>
+          <div style="${btnGroupStyle}">
+            <button type="button" id="slh-side-minus" style="${btnStyle}">-</button>
+            <span id="slh-side-val" style="${valStyle}">${currentCfg.sidePadding}px</span>
+            <button type="button" id="slh-side-plus" style="${btnStyle}">+</button>
+          </div>
+        </div>
+
+        <div style="${rowStyle}">
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">상하 여백 (세로 안쪽 여백)</div>
+            <div style="font-size: 11px; color: #9ca3af;">메시지 위아래 여백 크기 (px)</div>
+          </div>
+          <div style="${btnGroupStyle}">
+            <button type="button" id="slh-vert-minus" style="${btnStyle}">-</button>
+            <span id="slh-vert-val" style="${valStyle}">${currentCfg.verticalPadding}px</span>
+            <button type="button" id="slh-vert-plus" style="${btnStyle}">+</button>
           </div>
         </div>
 
         <button type="button" id="slh-reset" style="
           padding: 9px 0; border-radius: 9px; border: 1px solid #4b5563;
           background: transparent; color: #d1d5db; font-size: 12px; cursor: pointer;
-        ">기본 추천값으로 초기화 (1.85 / 0.85)</button>
+        ">기본 추천값으로 초기화</button>
       </div>
     `;
 
     const lhValEl = container.querySelector("#slh-lh-val");
     const pgValEl = container.querySelector("#slh-pg-val");
+    const sideValEl = container.querySelector("#slh-side-val");
+    const vertValEl = container.querySelector("#slh-vert-val");
 
     const update = () => {
       lhValEl.textContent = currentCfg.lineHeight.toFixed(2);
       pgValEl.textContent = currentCfg.paragraphGap.toFixed(2);
+      sideValEl.textContent = `${currentCfg.sidePadding}px`;
+      vertValEl.textContent = `${currentCfg.verticalPadding}px`;
       saveCfg(currentCfg);
       applyLineHeightStyle(currentCfg);
     };
@@ -131,6 +180,22 @@ export function setup(ctx) {
       currentCfg.paragraphGap = Math.min(2.5, Math.round((currentCfg.paragraphGap + 0.05) * 100) / 100);
       update();
     });
+    container.querySelector("#slh-side-minus").addEventListener("click", () => {
+      currentCfg.sidePadding = Math.max(4, currentCfg.sidePadding - 2);
+      update();
+    });
+    container.querySelector("#slh-side-plus").addEventListener("click", () => {
+      currentCfg.sidePadding = Math.min(60, currentCfg.sidePadding + 2);
+      update();
+    });
+    container.querySelector("#slh-vert-minus").addEventListener("click", () => {
+      currentCfg.verticalPadding = Math.max(4, currentCfg.verticalPadding - 2);
+      update();
+    });
+    container.querySelector("#slh-vert-plus").addEventListener("click", () => {
+      currentCfg.verticalPadding = Math.min(48, currentCfg.verticalPadding + 2);
+      update();
+    });
     container.querySelector("#slh-reset").addEventListener("click", () => {
       currentCfg = { ...DEFAULT_CFG };
       update();
@@ -142,7 +207,6 @@ export function setup(ctx) {
   function injectIfLineHeightTabActive() {
     if (document.getElementById("spindle-line-height-ui")) return;
 
-    // 설정 모달 내 '줄간격' 탭 버튼 탐색
     const tabButtons = Array.from(document.querySelectorAll("button, [role='tab']")).filter((el) => {
       const txt = (el.textContent || "").trim();
       return txt === "줄간격";
@@ -158,7 +222,6 @@ export function setup(ctx) {
 
     if (!isSelected) return;
 
-    // 탭 바 바로 아래의 비어 있는 설정 본문 패널 탐색
     let modalRoot = tabBtn.parentElement;
     while (modalRoot && modalRoot !== document.body) {
       const r = modalRoot.getBoundingClientRect();
@@ -179,7 +242,6 @@ export function setup(ctx) {
     });
 
     if (candidates.length > 0) {
-      // 가장 안쪽의 비어 있는 본문 컨테이너에 UI 삽입
       const targetBody = candidates[candidates.length - 1];
       targetBody.appendChild(createControlElement());
     }

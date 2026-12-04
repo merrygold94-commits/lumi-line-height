@@ -21,7 +21,6 @@ export function setup(ctx) {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
       if (!raw) {
-        // 기존 v1 설정 마이그레이션
         const v1 = JSON.parse(localStorage.getItem("spindle_chat_line_height_v1") || "null");
         if (v1) {
           return {
@@ -66,20 +65,29 @@ export function setup(ctx) {
     const narrationRule = cfg.narrationColorEnabled
       ? `
       [data-message-id] em,
+      [data-message-id] em *,
       [data-message-id] i,
+      [data-message-id] i *,
       [class*="message" i] em,
+      [class*="message" i] em *,
       [class*="message" i] i,
+      [class*="message" i] i *,
       .prose em,
-      .prose i {
+      .prose i,
+      .slh-narration,
+      .slh-narration * {
         color: ${cfg.narrationColor} !important;
+        -webkit-text-fill-color: ${cfg.narrationColor} !important;
       }
     `
       : "";
 
     const dialogueRule = cfg.dialogueColorEnabled
       ? `
-      .slh-dialogue {
+      .slh-dialogue,
+      .slh-dialogue * {
         color: ${cfg.dialogueColor} !important;
+        -webkit-text-fill-color: ${cfg.dialogueColor} !important;
       }
     `
       : "";
@@ -114,29 +122,47 @@ export function setup(ctx) {
     `;
   }
 
-  // 채팅 본문 내 큰따옴표("..." / “...”) 대사 구간 스타일링
-  function highlightDialoguesInRoot(rootNode) {
-    if (!currentCfg.dialogueColorEnabled) return;
-    const containers = rootNode.querySelectorAll
-      ? rootNode.querySelectorAll('[data-message-id] p, [class*="message" i] p, .prose p')
-      : [];
+  // 채팅 본문 내 지문(em/i, 기울임꼴 스타일, *...*) 및 대사("..." / “...”) 스타일링
+  function styleChatTextInRoot(rootNode) {
+    if (!rootNode || !rootNode.querySelectorAll) return;
+
+    const containers = rootNode.querySelectorAll('[data-message-id] p, [class*="message" i] p, .prose p');
 
     containers.forEach((pEl) => {
       if (pEl.closest("textarea, input, [contenteditable='true'], pre, code")) return;
+
+      // 1. 이미 em / i 또는 italic 스타일이 적용된 지문 요소에 클래스 및 인라인 색상 보강
+      pEl.querySelectorAll("em, i, span").forEach((el) => {
+        if (el.closest(".slh-dialogue, code, pre, a, button")) return;
+        const isItalicTag = el.tagName === "EM" || el.tagName === "I";
+        const isItalicStyle = !isItalicTag && window.getComputedStyle(el).fontStyle === "italic";
+        if (isItalicTag || isItalicStyle) {
+          el.classList.add("slh-narration");
+          if (currentCfg.narrationColorEnabled) {
+            el.style.setProperty("color", currentCfg.narrationColor, "important");
+          } else {
+            el.style.removeProperty("color");
+          }
+        }
+      });
+
+      // 2. 텍스트 노드에서 *...*(원문 별표 지문) 및 "..."(대사) 분리 감싸기
+      if (!currentCfg.narrationColorEnabled && !currentCfg.dialogueColorEnabled) return;
+
       const walker = document.createTreeWalker(pEl, NodeFilter.SHOW_TEXT, null);
       const textNodes = [];
       let node;
       while ((node = walker.nextNode())) {
         if (!node.parentElement) continue;
-        if (node.parentElement.closest(".slh-dialogue, em, i, code, pre, a, button")) continue;
-        if (/["“”]/.test(node.nodeValue || "")) {
+        if (node.parentElement.closest(".slh-dialogue, .slh-narration, em, i, code, pre, a, button")) continue;
+        if (/["“”*]/.test(node.nodeValue || "")) {
           textNodes.push(node);
         }
       }
 
       textNodes.forEach((tNode) => {
         const text = tNode.nodeValue || "";
-        const regex = /("[^"\n]+?"|“[^”\n]+?”)/g;
+        const regex = /("[^"\n]+?"|“[^”\n]+?”|\*[^*\n]+?\*)/g;
         if (!regex.test(text)) return;
         regex.lastIndex = 0;
 
@@ -147,11 +173,23 @@ export function setup(ctx) {
           if (match.index > lastIdx) {
             frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
           }
+          const token = match[0];
+          const isAsteriskNarration = token.startsWith("*") && token.endsWith("*");
           const span = document.createElement("span");
-          span.className = "slh-dialogue";
-          span.textContent = match[0];
+          if (isAsteriskNarration) {
+            span.className = "slh-narration";
+            if (currentCfg.narrationColorEnabled) {
+              span.style.setProperty("color", currentCfg.narrationColor, "important");
+            }
+          } else {
+            span.className = "slh-dialogue";
+            if (currentCfg.dialogueColorEnabled) {
+              span.style.setProperty("color", currentCfg.dialogueColor, "important");
+            }
+          }
+          span.textContent = token;
           frag.appendChild(span);
-          lastIdx = match.index + match[0].length;
+          lastIdx = match.index + token.length;
         }
         if (lastIdx < text.length) {
           frag.appendChild(document.createTextNode(text.slice(lastIdx)));
@@ -163,7 +201,7 @@ export function setup(ctx) {
 
   let currentCfg = loadCfg();
   applyLineHeightStyle(currentCfg);
-  setTimeout(() => highlightDialoguesInRoot(document.body), 200);
+  setTimeout(() => styleChatTextInRoot(document.body), 200);
 
   function createControlElement() {
     const container = document.createElement("div");
@@ -316,9 +354,7 @@ export function setup(ctx) {
 
       saveCfg(currentCfg);
       applyLineHeightStyle(currentCfg);
-      if (currentCfg.dialogueColorEnabled) {
-        highlightDialoguesInRoot(document.body);
-      }
+      styleChatTextInRoot(document.body);
     };
 
     container.querySelector("#slh-lh-minus").addEventListener("click", () => {
@@ -466,20 +502,18 @@ export function setup(ctx) {
     });
   }
 
-  let dialogueTimer = null;
+  let textStyleTimer = null;
   const observer = new MutationObserver(() => {
     injectIfLineHeightTabActive();
-    if (currentCfg.dialogueColorEnabled) {
-      clearTimeout(dialogueTimer);
-      dialogueTimer = setTimeout(() => highlightDialoguesInRoot(document.body), 120);
-    }
+    clearTimeout(textStyleTimer);
+    textStyleTimer = setTimeout(() => styleChatTextInRoot(document.body), 120);
   });
   observer.observe(document.body, { childList: true, subtree: true, attributes: true });
   setTimeout(injectIfLineHeightTabActive, 150);
 
   const cleanup = () => {
     observer.disconnect();
-    clearTimeout(dialogueTimer);
+    clearTimeout(textStyleTimer);
     document.getElementById("spindle-line-height-style")?.remove();
     document.getElementById("spindle-line-height-ui")?.remove();
     if (typeof regCleanup === "function") regCleanup();

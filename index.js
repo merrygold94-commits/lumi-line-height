@@ -5,7 +5,6 @@ export function setup(ctx) {
     } catch (_) {}
   }
 
-  // 기존 강제 삽입된 UI 잔여물 제거
   document.querySelectorAll("#spindle-line-height-ui").forEach((el) => el.remove());
 
   const STORAGE_KEY = "spindle_chat_line_height_v2";
@@ -430,30 +429,94 @@ export function setup(ctx) {
     return container;
   }
 
-  // 공식 registerSettingsTab 전용 컨테이너에만 마운트 (다른 설정 탭 오염 원천 차단)
+  // 다른 탭 버튼이 활성(보라색 밑줄/배경) 상태인지 정확히 판별해 '줄간격' 탭일 때만 UI를 유지
+  function syncLineHeightTabUI() {
+    const tabButtons = Array.from(document.querySelectorAll("button, [role='tab']")).filter((el) => {
+      const txt = (el.textContent || "").trim();
+      return txt === "줄간격";
+    });
+
+    if (tabButtons.length === 0) {
+      document.getElementById("spindle-line-height-ui")?.remove();
+      return;
+    }
+
+    const tabBtn = tabButtons[0];
+    const tabBar = tabBtn.parentElement;
+    if (!tabBar) return;
+
+    // 같은 탭 바의 형제 탭들과 비교해 '줄간격' 탭이 실제로 선택되었는지 확인
+    const siblings = Array.from(tabBar.children).filter((el) => el.tagName === "BUTTON" || el.getAttribute("role") === "tab");
+    const isSelected = siblings.some((sib) => sib !== tabBtn)
+      ? (() => {
+          // 1. aria-selected / data-state 속성 우선
+          if (tabBtn.getAttribute("aria-selected") === "true" || tabBtn.dataset.state === "active") return true;
+          if (siblings.some((s) => s !== tabBtn && (s.getAttribute("aria-selected") === "true" || s.dataset.state === "active"))) {
+            return false;
+          }
+          // 2. 선택된 탭만 가진 border-bottom-width(2px 이상) 또는 활성 색상/배경 비교
+          const myStyle = window.getComputedStyle(tabBtn);
+          const myBorderW = parseFloat(myStyle.borderBottomWidth) || 0;
+          const myColor = myStyle.color;
+          const otherColors = siblings.filter((s) => s !== tabBtn).map((s) => window.getComputedStyle(s).color);
+          const hasUniqueColor = otherColors.length > 0 && !otherColors.includes(myColor);
+          const hasActiveBorder = myBorderW >= 2 && myStyle.borderBottomColor !== "rgba(0, 0, 0, 0)" && myStyle.borderBottomColor !== "transparent";
+          return hasActiveBorder || hasUniqueColor;
+        })()
+      : true;
+
+    if (!isSelected) {
+      document.getElementById("spindle-line-height-ui")?.remove();
+      return;
+    }
+
+    if (document.getElementById("spindle-line-height-ui")) return;
+
+    let modalRoot = tabBar.parentElement;
+    while (modalRoot && modalRoot !== document.body) {
+      const r = modalRoot.getBoundingClientRect();
+      if (r.height > 300 && r.width > 260) break;
+      modalRoot = modalRoot.parentElement;
+    }
+    if (!modalRoot) return;
+
+    const tabBottom = tabBtn.getBoundingClientRect().bottom;
+    const candidates = Array.from(modalRoot.querySelectorAll("div")).filter((div) => {
+      const r = div.getBoundingClientRect();
+      return (
+        r.top >= tabBottom - 4 &&
+        r.height >= 150 &&
+        r.width >= 240 &&
+        (div.innerText || "").trim().length === 0
+      );
+    });
+
+    if (candidates.length > 0) {
+      const targetBody = candidates[candidates.length - 1];
+      targetBody.appendChild(createControlElement());
+    }
+  }
+
   let regCleanup = null;
   if (typeof ctx?.ui?.registerSettingsTab === "function") {
     regCleanup = ctx.ui.registerSettingsTab({
       id: "chat_line_height_settings",
       title: "줄간격",
       onMount: (el) => {
-        if (el && typeof el.appendChild === "function") {
-          el.innerHTML = "";
+        if (el && typeof el.appendChild === "function" && !el.querySelector("#spindle-line-height-ui")) {
           el.appendChild(createControlElement());
         }
       },
       mount: (el) => {
         const ui = createControlElement();
-        if (el && typeof el.appendChild === "function") {
-          el.innerHTML = "";
+        if (el && typeof el.appendChild === "function" && !el.querySelector("#spindle-line-height-ui")) {
           el.appendChild(ui);
         }
         return ui;
       },
       render: (el) => {
         const ui = createControlElement();
-        if (el && typeof el.appendChild === "function") {
-          el.innerHTML = "";
+        if (el && typeof el.appendChild === "function" && !el.querySelector("#spindle-line-height-ui")) {
           el.appendChild(ui);
         }
         return ui;
@@ -463,10 +526,12 @@ export function setup(ctx) {
 
   let textStyleTimer = null;
   const observer = new MutationObserver(() => {
+    syncLineHeightTabUI();
     clearTimeout(textStyleTimer);
     textStyleTimer = setTimeout(() => styleChatTextInRoot(document.body), 120);
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+  setTimeout(syncLineHeightTabUI, 150);
 
   const cleanup = () => {
     observer.disconnect();
